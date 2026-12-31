@@ -67,6 +67,7 @@ cargo test                     # 核心測試，可在 Linux 執行
 
 ## 發布新版本
 
-1. 修改 `Cargo.toml` 的 `version`，並更新 `CHANGELOG.md`。
-2. 執行 `./scripts/build-windows.sh`，將 `dist/` 的兩個 exe 與 `README.md` 打包成 ZIP。
-3. 推送同版本的標籤，建立 Release 並附上 ZIP。
+1. 修改 `Cargo.toml` 的 `version`，執行 `cargo check` 更新 `Cargo.lock`，並更新 `CHANGELOG.md`。
+2. 提交後推送同版本的標籤，例如 `git tag v0.2.0 && git push origin main v0.2.0`。
+
+GitHub Actions 會在 Windows 上編譯，並自動建立 Release 與 ZIP。
