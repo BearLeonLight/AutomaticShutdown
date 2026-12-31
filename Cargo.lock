@@ -658,6 +658,7 @@ dependencies = [
  "embed-resource",
  "gpui-kit",
  "jiff 1.1.1",
+ "raw-window-handle",
  "tray-icon",
 ]
 

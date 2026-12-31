@@ -6,6 +6,6 @@ pub mod engine;
 pub mod model;
 pub mod schedule;
 
-pub use config::{Config, Settings};
+pub use config::{CloseAction, Config, QuitService, Settings};
 pub use engine::{Effect, Engine, Event, Phase, ReminderView, TaskStatus};
 pub use model::*;

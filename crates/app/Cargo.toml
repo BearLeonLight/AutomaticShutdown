@@ -15,6 +15,7 @@ autoshutdown-platform.workspace = true
 autoshutdown-service.workspace = true
 gpui-kit = "1.2"
 jiff.workspace = true
+raw-window-handle = "0.6"
 tray-icon = { version = "0.29", default-features = false }
 
 [build-dependencies]

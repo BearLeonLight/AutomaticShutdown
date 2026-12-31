@@ -1,4 +1,4 @@
-use autoshutdown_core::{Phase, Task, TaskId};
+use autoshutdown_core::{CloseAction, Phase, QuitService, Task, TaskId};
 use autoshutdown_platform::{self as platform, ServiceState};
 use gpui_kit::{
     component::{
@@ -15,13 +15,25 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::{
     editor::{self, Editor, EditorEvent},
-    model::{AppModel, model, update_config},
-    text,
-    widgets::{card, fact, heading, hint, icon},
+    model::{self, AppModel, model, update_config},
+    quit, text,
+    widgets::{card, fact, heading, hint, icon, segmented},
 };
+
+const CLOSE_ACTIONS: [CloseAction; 4] = [
+    CloseAction::Tray,
+    CloseAction::Quit,
+    CloseAction::QuitAndStopService,
+    CloseAction::Ask,
+];
+const CLOSE_ACTION_LABELS: [&str; 4] = ["縮小到系統匣", "退出", "退出並關閉服務", "每次詢問"];
+
+const QUIT_SERVICES: [QuitService; 3] = [QuitService::Keep, QuitService::Stop, QuitService::Ask];
+const QUIT_SERVICE_LABELS: [&str; 3] = ["保留服務", "同時關閉服務", "每次詢問"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -38,18 +50,62 @@ pub struct MainView {
     confirm_delete: Option<TaskId>,
     autostart: bool,
     service: ServiceState,
-    service_busy: bool,
     _subscriptions: [Subscription; 2],
 }
 
-/// Brings the main window to the front, opening it when it is closed.
+fn native_hwnd(window: &Window) -> Option<isize> {
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+pub fn hide(window: &Window) {
+    if let Some(hwnd) = native_hwnd(window) {
+        platform::hide_window(hwnd);
+    }
+}
+
+pub fn reveal(window: &Window) {
+    if let Some(hwnd) = native_hwnd(window) {
+        platform::show_window(hwnd);
+    }
+    window.activate_window();
+}
+
+/// Brings the main window to the front, opening it if it has never been opened
+/// and restoring it if hidden or minimized.
 pub fn show(cx: &mut App) {
+    show_and(cx, |_, _| {});
+}
+
+/// Shows the main window and runs `on_ready` once it is open and visible.
+pub fn show_and(cx: &mut App, on_ready: impl FnOnce(&mut Window, &mut App) + 'static) {
     let model = model(cx);
-    if let Some(handle) = model.read(cx).main_window
-        && handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
-    {
+    let mut on_ready = Some(on_ready);
+    if let Some(handle) = model.read(cx).main_window {
+        let shown = handle.update(cx, |_, window, cx| {
+            reveal(window);
+            if let Some(f) = on_ready.take() {
+                f(window, cx);
+            }
+        });
+        if shown.is_ok() {
+            return;
+        }
+        model.update(cx, |m, _| m.main_window = None);
+    }
+    let already_opening = model.update(cx, |m, _| {
+        if let Some(f) = on_ready.take() {
+            m.pending_on_show.push(Box::new(f));
+        }
+        if m.opening_main_window {
+            return true;
+        }
+        m.opening_main_window = true;
+        false
+    });
+    if already_opening {
         return;
     }
     let bounds = Bounds::centered(None, size(px(960.), px(720.)), cx);
@@ -61,16 +117,53 @@ pub fn show(cx: &mut App) {
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
         window.set_window_title("自動關機助手");
         Theme::sync_system_appearance(Some(window), cx);
+        window.on_window_should_close(cx, |window, cx| {
+            quit::on_close_window(window, cx);
+            false
+        });
         cx.new(|cx| MainView::new(window, cx))
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
-        model.update(cx, |m, _| match result {
-            Ok((handle, _)) => m.main_window = Some(handle),
-            Err(e) => m.report_error(format!("無法開啟主視窗：{e:#}")),
+        cx.update(|cx| {
+            let pending = model.update(cx, |m, _| {
+                m.opening_main_window = false;
+                match &result {
+                    Ok((handle, _)) => m.main_window = Some(*handle),
+                    Err(e) => m.report_error(format!("無法開啟主視窗：{e:#}")),
+                }
+                std::mem::take(&mut m.pending_on_show)
+            });
+            if let Ok((handle, _)) = result {
+                _ = handle.update(cx, |_, window, cx| {
+                    window.activate_window();
+                    for f in pending {
+                        f(window, cx);
+                    }
+                });
+            }
         });
     })
     .detach();
+}
+
+/// Polled from the 500 ms tick so minimize via title bar, Win+Down or taskbar
+/// all fold into the tray when enabled.
+pub fn hide_if_minimized(cx: &mut App) {
+    let m = model(cx).read(cx);
+    if !m.has_tray || !m.engine().config().settings.minimize_to_tray {
+        return;
+    }
+    let Some(handle) = m.main_window else {
+        return;
+    };
+    _ = handle.update(cx, |_, window, _| {
+        if let Some(hwnd) = native_hwnd(window)
+            && platform::is_window_minimized_and_visible(hwnd)
+        {
+            platform::hide_window(hwnd);
+        }
+    });
 }
 
 impl MainView {
@@ -94,7 +187,6 @@ impl MainView {
             confirm_delete: None,
             autostart: false,
             service: ServiceState::NotInstalled,
-            service_busy: false,
             _subscriptions: subscriptions,
         }
     }
@@ -104,29 +196,15 @@ impl MainView {
         self.service = platform::service_state();
     }
 
-    fn change_service(&mut self, command: &'static str, cx: &mut Context<Self>) {
-        self.service_busy = true;
-        cx.notify();
-        let (done, result) = async_channel::bounded(1);
-        // A thread of its own, because this blocks until the user has answered
-        // the UAC prompt and the command has finished.
-        std::thread::spawn(move || {
-            _ = done.send_blocking(platform::run_service_command_elevated(command));
+    fn change_service(command: &'static str, cx: &mut App) {
+        model::run_service_command(cx, command, |result, cx| {
+            if let Err(e) = result {
+                model(cx).update(cx, |m, cx| {
+                    m.report_error(format!("系統服務操作失敗：{e:#}"));
+                    cx.notify();
+                });
+            }
         });
-        cx.spawn(async move |this, cx| {
-            let result = result.recv().await;
-            _ = this.update(cx, |this, cx| {
-                this.service_busy = false;
-                this.refresh_system_state();
-                if let Ok(Err(e)) = result {
-                    this.model.update(cx, |m, _| {
-                        m.report_error(format!("系統服務操作失敗：{e:#}"))
-                    });
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn edit(&mut self, task: &Task, is_new: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -428,6 +506,19 @@ impl MainView {
             ServiceState::Running => "執行中",
         };
         let installed = self.service != ServiceState::NotInstalled;
+        let running = self.service == ServiceState::Running;
+        let service_busy = model.service_busy();
+        let service_command = model.service_command;
+        let close_index = CLOSE_ACTIONS
+            .iter()
+            .position(|a| *a == settings.close_action)
+            .unwrap_or(0);
+        let quit_service_index = QUIT_SERVICES
+            .iter()
+            .position(|q| *q == settings.quit_service)
+            .unwrap_or(0);
+        let toggle_command = if running { "stop" } else { "start" };
+        let install_command = if installed { "uninstall" } else { "install" };
         v_flex()
             .gap_4()
             .child(heading("設定"))
@@ -463,7 +554,7 @@ impl MainView {
                     ))
                     .child(item(
                         "登入時自動啟動",
-                        "登入 Windows 後在系統匣背景執行。關閉主視窗不會結束程式",
+                        "登入 Windows 後自動在系統匣背景執行",
                         Switch::new("autostart")
                             .accessibility_label("登入時自動啟動")
                             .checked(self.autostart)
@@ -480,27 +571,106 @@ impl MainView {
                     )),
             )
             .child(
+                card(cx)
+                    .gap_5()
+                    .child(div().font_semibold().child("視窗與結束"))
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child("關閉主視窗時（X／Alt+F4）")
+                            .child(hint(
+                                "結束程式後，有人登入期間排程不會執行（系統服務只在沒有人登入時作用）；關閉服務後下次開機仍會隨 Windows 啟動",
+                                cx,
+                            ))
+                            .child(segmented(
+                                "close-action",
+                                &CLOSE_ACTION_LABELS,
+                                close_index,
+                                |index, _, cx| {
+                                    let action = CLOSE_ACTIONS[*index];
+                                    update_config(cx, |c| c.settings.close_action = action);
+                                },
+                            )),
+                    )
+                    .child(item(
+                        "最小化時縮小到系統匣",
+                        "按下最小化、Win+Down 或從工作列最小化時，隱藏主視窗到系統匣",
+                        Switch::new("minimize-to-tray")
+                            .accessibility_label("最小化時縮小到系統匣")
+                            .checked(settings.minimize_to_tray)
+                            .on_click(|on, _, cx| {
+                                let on = *on;
+                                update_config(cx, |c| c.settings.minimize_to_tray = on);
+                            })
+                            .into_any_element(),
+                    ))
+                    .child(item(
+                        "系統匣分開顯示兩種結束選項",
+                        "開啟時在系統匣右鍵選單同時顯示「退出」與「退出、關閉服務」；關閉時只顯示單一「結束程式」",
+                        Switch::new("separate-quit-items")
+                            .accessibility_label("系統匣分開顯示兩種結束選項")
+                            .checked(settings.separate_quit_items)
+                            .on_click(|on, _, cx| {
+                                let on = *on;
+                                update_config(cx, |c| c.settings.separate_quit_items = on);
+                            })
+                            .into_any_element(),
+                    ))
+                    .when(!settings.separate_quit_items, |this| {
+                        this.child(
+                            v_flex()
+                                .gap_2()
+                                .child("系統匣「結束程式」對系統服務的行為")
+                                .child(hint(
+                                    "僅套用於單一「結束程式」選單項目。系統服務只在沒有人登入時作用；停止後下次開機仍會隨 Windows 啟動",
+                                    cx,
+                                ))
+                                .child(segmented(
+                                    "quit-service",
+                                    &QUIT_SERVICE_LABELS,
+                                    quit_service_index,
+                                    |index, _, cx| {
+                                        let choice = QUIT_SERVICES[*index];
+                                        update_config(cx, |c| c.settings.quit_service = choice);
+                                    },
+                                )),
+                        )
+                    }),
+            )
+            .child(
                 card(cx).child(item(
                     "系統服務",
-                    "讓排程在沒有人登入時（例如停在登入畫面）也能執行。安裝需要系統管理員權限",
+                    "只在沒有人登入時（例如停在登入畫面）接手排程；有人登入時由本程式負責，退出後有人登入期間排程不會執行。停止服務會保留安裝，下次開機仍會隨 Windows 啟動。操作需要系統管理員權限",
                     h_flex()
-                        .gap_3()
+                        .flex_none()
+                        .gap_2()
                         .items_center()
-                        .child(if self.service == ServiceState::Running {
+                        .child(if running {
                             Tag::success().child(service_text)
                         } else {
                             Tag::secondary().child(service_text)
+                        })
+                        .when(installed, |this| {
+                            this.child(
+                                Button::new("service-toggle")
+                                    .outline()
+                                    .label(if running { "停止" } else { "啟動" })
+                                    .loading(service_command == Some(toggle_command))
+                                    .disabled(service_busy)
+                                    .on_click(move |_, _, cx| {
+                                        Self::change_service(toggle_command, cx);
+                                    }),
+                            )
                         })
                         .child(
                             Button::new("service")
                                 .outline()
                                 .label(if installed { "移除" } else { "安裝" })
-                                .loading(self.service_busy)
-                                .disabled(self.service_busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let command = if installed { "uninstall" } else { "install" };
-                                    this.change_service(command, cx);
-                                })),
+                                .loading(service_command == Some(install_command))
+                                .disabled(service_busy)
+                                .on_click(move |_, _, cx| {
+                                    Self::change_service(install_command, cx);
+                                }),
                         )
                         .into_any_element(),
                 )),

@@ -21,7 +21,8 @@ use windows_service::{
     service_manager::{ServiceManager, ServiceManagerAccess},
 };
 
-const USAGE: &str = "usage: AutomaticShutdown service <install|uninstall|simulate [config-dir]>";
+const USAGE: &str =
+    "usage: AutomaticShutdown service <install|uninstall|start|stop|simulate [config-dir]>";
 const LOG_FILE: &str = "service.log";
 const LOG_LIMIT: u64 = 1024 * 1024;
 
@@ -33,6 +34,8 @@ pub fn main(args: &[String]) -> Result<()> {
         Some("run") => Ok(service_dispatcher::start(SERVICE_NAME, ffi_service_main)?),
         Some("install") => logged(install()),
         Some("uninstall") => logged(uninstall()),
+        Some("start") => logged(start()),
+        Some("stop") => logged(stop()),
         Some("simulate") => {
             let dir = match args.get(1) {
                 Some(dir) => PathBuf::from(dir),
@@ -210,6 +213,49 @@ fn uninstall() -> Result<()> {
     Ok(())
 }
 
+fn start() -> Result<()> {
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    let access = ServiceAccess::QUERY_STATUS | ServiceAccess::START;
+    let service = manager.open_service(SERVICE_NAME, access)?;
+    let state = service.query_status()?.current_state;
+    if state != ServiceState::Running && state != ServiceState::StartPending {
+        service.start::<&str>(&[])?;
+    }
+    wait_until(
+        || Ok(service.query_status()?.current_state == ServiceState::Running),
+        "the service did not start in time",
+    )?;
+    println!("started");
+    Ok(())
+}
+
+fn stop() -> Result<()> {
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    let access = ServiceAccess::QUERY_STATUS | ServiceAccess::STOP;
+    let service = match manager.open_service(SERVICE_NAME, access) {
+        Ok(service) => service,
+        Err(e) if is_missing(&e) => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    stop_service(&service)?;
+    println!("stopped");
+    Ok(())
+}
+
+fn stop_service(service: &Service) -> Result<()> {
+    let state = service.query_status()?.current_state;
+    if state == ServiceState::Stopped {
+        return Ok(());
+    }
+    if state != ServiceState::StopPending {
+        service.stop()?;
+    }
+    wait_until(
+        || Ok(service.query_status()?.current_state == ServiceState::Stopped),
+        "the service did not stop in time",
+    )
+}
+
 fn remove_existing(manager: &ServiceManager) -> Result<()> {
     let access = ServiceAccess::QUERY_STATUS | ServiceAccess::STOP | ServiceAccess::DELETE;
     let service: Service = match manager.open_service(SERVICE_NAME, access) {
@@ -217,17 +263,17 @@ fn remove_existing(manager: &ServiceManager) -> Result<()> {
         Err(e) if is_missing(&e) => return Ok(()),
         Err(e) => return Err(e.into()),
     };
-    if service.query_status()?.current_state != ServiceState::Stopped {
-        service.stop()?;
-        wait_until(|| Ok(service.query_status()?.current_state == ServiceState::Stopped))?;
-    }
+    stop_service(&service)?;
     service.delete()?;
     drop(service);
-    wait_until(|| {
-        Ok(manager
-            .open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS)
-            .is_err_and(|e| is_missing(&e)))
-    })
+    wait_until(
+        || {
+            Ok(manager
+                .open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS)
+                .is_err_and(|e| is_missing(&e)))
+        },
+        "the service was not removed in time",
+    )
 }
 
 fn is_missing(error: &windows_service::Error) -> bool {
@@ -236,14 +282,14 @@ fn is_missing(error: &windows_service::Error) -> bool {
         if e.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST))
 }
 
-fn wait_until(done: impl Fn() -> Result<bool>) -> Result<()> {
+fn wait_until(done: impl Fn() -> Result<bool>, timeout_message: &str) -> Result<()> {
     for _ in 0..50 {
         if done()? {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    bail!("the service did not stop in time")
+    bail!("{timeout_message}")
 }
 
 /// Written next to the executable. The shared data directory is writable by

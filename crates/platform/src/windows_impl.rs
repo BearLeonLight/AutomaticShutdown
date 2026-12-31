@@ -6,7 +6,7 @@ use windows::{
     Win32::{
         Foundation::{
             CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError,
-            HANDLE, LUID, WAIT_OBJECT_0,
+            HANDLE, HWND, LUID, WAIT_OBJECT_0,
         },
         Security::{
             AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
@@ -40,7 +40,7 @@ use windows::{
                 FOLDERID_ProgramData, FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SEE_MASK_NOASYNC,
                 SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
             },
-            WindowsAndMessaging::SW_HIDE,
+            WindowsAndMessaging::{IsIconic, IsWindowVisible, SW_HIDE, SW_SHOW, ShowWindowAsync},
         },
     },
     core::{GUID, HSTRING, PCWSTR, PWSTR, w},
@@ -356,4 +356,30 @@ fn request_show() {
             _ = SetEvent(event.0);
         }
     }
+}
+
+pub fn hide_window(hwnd: isize) {
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: `hwnd` comes from a live window; `ShowWindowAsync` never blocks
+    // or pumps messages on the calling thread.
+    unsafe { _ = ShowWindowAsync(hwnd, SW_HIDE) };
+}
+
+/// Shows a hidden window. A minimized one is left to the activation that
+/// follows: restoring it twice would also undo its maximized state.
+pub fn show_window(hwnd: isize) {
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: `hwnd` comes from a live window; all calls are non-blocking and
+    // do not pump messages on the calling thread.
+    unsafe {
+        if !IsIconic(hwnd).as_bool() && !IsWindowVisible(hwnd).as_bool() {
+            _ = ShowWindowAsync(hwnd, SW_SHOW);
+        }
+    }
+}
+
+pub fn is_window_minimized_and_visible(hwnd: isize) -> bool {
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: `hwnd` comes from a live window; both calls only read style flags.
+    unsafe { IsIconic(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() }
 }

@@ -38,6 +38,11 @@ pub fn attach_console() {}
 pub fn agent_running() -> bool {
     false
 }
+pub fn hide_window(_: isize) {}
+pub fn show_window(_: isize) {}
+pub fn is_window_minimized_and_visible(_: isize) -> bool {
+    false
+}
 
 pub struct InstanceGuard;
 

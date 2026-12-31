@@ -3,6 +3,7 @@
 mod editor;
 mod main_view;
 mod model;
+mod quit;
 mod reminder;
 mod text;
 mod tray;
@@ -79,7 +80,13 @@ fn main() -> anyhow::Result<()> {
 
             let model = cx.new(|_| AppModel::load(data_dir, args.dry_run));
             cx.set_global(ModelHandle(model.clone()));
-            let tray = match tray::create(commands) {
+            let initial_separate = model
+                .read(cx)
+                .engine()
+                .config()
+                .settings
+                .separate_quit_items;
+            let tray = match tray::create(commands, initial_separate) {
                 Ok(tray) => Some(tray),
                 Err(e) => {
                     model.update(cx, |m, _| {
@@ -88,8 +95,29 @@ fn main() -> anyhow::Result<()> {
                     None
                 }
             };
+            let has_tray = tray.is_some();
+            model.update(cx, |m, _| m.has_tray = has_tray);
+            let tray_sync = tray.map(|tray| {
+                let mut last_separate = initial_separate;
+                cx.observe(&model, move |model, cx| {
+                    let separate = model
+                        .read(cx)
+                        .engine()
+                        .config()
+                        .settings
+                        .separate_quit_items;
+                    if separate != last_separate {
+                        last_separate = separate;
+                        if let Err(e) = tray::set_menu(&tray, separate) {
+                            model.update(cx, |m, _| {
+                                m.report_error(format!("無法更新系統匣選單：{e:#}"))
+                            });
+                        }
+                    }
+                })
+            });
             // Without a tray icon there would be no way to reach the window.
-            if !args.minimized || tray.is_none() {
+            if !args.minimized || !has_tray {
                 main_view::show(cx);
             }
 
@@ -98,6 +126,7 @@ fn main() -> anyhow::Result<()> {
                     cx.update(|cx| {
                         model.update(cx, |m, cx| m.tick(cx));
                         reminder::open_missing(cx);
+                        main_view::hide_if_minimized(cx);
                     });
                     cx.background_executor().timer(TICK).await;
                 }
@@ -105,15 +134,17 @@ fn main() -> anyhow::Result<()> {
             .detach();
 
             cx.spawn(async move |cx| {
-                // Both live as long as the application.
-                let (_instance, _tray) = (instance, tray);
+                // Both live as long as the application (`tray_sync` owns the tray icon).
+                let (_instance, _tray_sync) = (instance, tray_sync);
                 while let Ok(command) = inbox.recv().await {
                     cx.update(|cx| match command {
                         Command::Show => main_view::show(cx),
                         Command::TogglePause => model::update_config(cx, |config| {
                             config.settings.paused = !config.settings.paused;
                         }),
-                        Command::Quit => cx.quit(),
+                        Command::Quit => quit::on_tray_quit(cx),
+                        Command::QuitKeepService => quit::quit_keep_service(cx),
+                        Command::QuitStopService => quit::quit_and_stop_service(cx),
                     });
                 }
             })

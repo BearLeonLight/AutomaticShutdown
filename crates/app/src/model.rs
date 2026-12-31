@@ -8,13 +8,15 @@ use std::{
 
 use autoshutdown_core::{Config, Effect, Engine, ReminderView, TaskId};
 use autoshutdown_platform::{self as platform, CONFIG_FILE, Caller};
-use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global};
+use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, Window};
 use jiff::civil::DateTime;
 
 use crate::text;
 
 const HISTORY_FILE: &str = "history.log";
 const HISTORY_LIMIT: usize = 200;
+
+pub type WindowCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 pub struct ModelHandle(pub Entity<AppModel>);
 impl Global for ModelHandle {}
@@ -25,6 +27,48 @@ pub fn model(cx: &App) -> Entity<AppModel> {
 
 pub fn update_config(cx: &mut App, edit: impl FnOnce(&mut Config)) {
     model(cx).update(cx, |m, cx| m.edit_config(edit, cx));
+}
+
+/// Runs an elevated service command off the UI thread, ignoring a second
+/// request while one is already in flight.
+pub fn run_service_command(
+    cx: &mut App,
+    command: &'static str,
+    on_done: impl FnOnce(anyhow::Result<()>, &mut App) + 'static,
+) -> bool {
+    let model = model(cx);
+    let started = model.update(cx, |m, cx| {
+        if m.service_busy() {
+            return false;
+        }
+        m.service_command = Some(command);
+        cx.notify();
+        true
+    });
+    if !started {
+        return false;
+    }
+    let (done, result) = async_channel::bounded(1);
+    // A thread of its own, because this blocks until the user has answered
+    // the UAC prompt and the command has finished.
+    std::thread::spawn(move || {
+        _ = done.send_blocking(platform::run_service_command_elevated(command));
+    });
+    cx.spawn(async move |cx| {
+        let outcome = result
+            .recv()
+            .await
+            .unwrap_or_else(|e| Err(anyhow::anyhow!(e)));
+        cx.update(|cx| {
+            model.update(cx, |m, cx| {
+                m.service_command = None;
+                cx.notify();
+            });
+            on_done(outcome, cx);
+        });
+    })
+    .detach();
+    true
 }
 
 pub struct HistoryEntry {
@@ -47,6 +91,10 @@ pub struct AppModel {
     /// Reminders that have a window.
     pub popups: HashSet<TaskId>,
     pub main_window: Option<AnyWindowHandle>,
+    pub opening_main_window: bool,
+    pub pending_on_show: Vec<WindowCallback>,
+    pub has_tray: bool,
+    pub service_command: Option<&'static str>,
 }
 
 impl AppModel {
@@ -87,7 +135,15 @@ impl AppModel {
             reminders: BTreeMap::new(),
             popups: HashSet::new(),
             main_window: None,
+            opening_main_window: false,
+            pending_on_show: Vec::new(),
+            has_tray: false,
+            service_command: None,
         }
+    }
+
+    pub fn service_busy(&self) -> bool {
+        self.service_command.is_some()
     }
 
     pub fn engine(&self) -> &Engine {

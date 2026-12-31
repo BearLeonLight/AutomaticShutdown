@@ -20,7 +20,7 @@
 從 [Releases](https://github.com/BearLeonLight/AutomaticShutdown/releases) 下載 `AutomaticShutdown.exe`，放在固定的資料夾後直接執行，不需要解壓縮或安裝。
 程式沒有數位簽章，Windows SmartScreen 可能會顯示警告。建議先開啟「設定 → 測試模式」試用。
 
-關閉主視窗後仍在系統匣執行；要完全結束請在系統匣圖示按右鍵選「結束程式」。
+預設關閉或最小化主視窗會隱藏至系統匣繼續執行（未儲存的編輯內容也會保留）；可在「設定 → 視窗與結束」調整按下關閉（X／Alt+F4）與最小化的行為，以及系統匣右鍵選單要分開顯示「結束程式（退出）」／「結束程式（退出、關閉服務）」，或改用單一「結束程式」選項。
 
 | 參數 | 說明 |
 | --- | --- |
@@ -38,7 +38,7 @@
 - 每月／每年指定的日期若不存在（例如 2 月 31 日），改在該月最後一天執行。
 - 閒置是以鍵盤、滑鼠、觸控輸入判斷。**看影片或使用遊戲手把不算操作**，請把閒置時間設長，或保留提醒。
 - 同一台電腦同時只有一個程式負責排程，閒置與提醒以執行程式的那位使用者為準。
-- 系統服務只在**沒有任何人登入**時接手；有人登入時由桌面程式負責。服務會安裝到 `C:\Program Files\AutomaticShutdown`，紀錄為該處的 `service.log`。更新程式後請在設定中移除再安裝一次服務。
+- 系統服務只在**沒有任何人登入**時接手；有人登入時由桌面程式負責，因此結束程式後，有人登入期間排程不會執行。在設定中可安裝、移除、啟動或停止服務；停止服務會保留安裝，下次開機仍會隨 Windows 啟動。服務會安裝到 `C:\Program Files\AutomaticShutdown`，紀錄為該處的 `service.log`。更新程式後請在設定中移除再安裝一次服務。
 
 ## 專案結構
 
@@ -62,7 +62,7 @@ cargo test                     # 核心測試，可在 Linux 執行
 在 Windows 上原生建置需要 Visual Studio Build Tools 與 Windows SDK：
 `cargo build --release -p autoshutdown-app`。
 
-`AutomaticShutdown.exe service simulate [資料夾]` 會在主控台模擬服務兩分鐘，永遠不會真的關機。
+`AutomaticShutdown.exe service <install|uninstall|start|stop|simulate [資料夾]>` 可由命令列管理服務；其中 `simulate` 會在主控台模擬服務兩分鐘，永遠不會真的關機。
 
 ## 發布新版本
 

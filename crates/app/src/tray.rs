@@ -11,10 +11,11 @@ pub enum Command {
     Show,
     TogglePause,
     Quit,
+    QuitKeepService,
+    QuitStopService,
 }
 
-/// The icon disappears when the returned value is dropped.
-pub fn create(commands: Sender<Command>) -> Result<TrayIcon> {
+fn build_menu(separate_quit_items: bool) -> Result<Menu> {
     let menu = Menu::new();
     menu.append(&MenuItem::with_id("show", "開啟主視窗", true, None))?;
     menu.append(&MenuItem::with_id(
@@ -24,7 +25,33 @@ pub fn create(commands: Sender<Command>) -> Result<TrayIcon> {
         None,
     ))?;
     menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&MenuItem::with_id("quit", "結束程式", true, None))?;
+    if separate_quit_items {
+        menu.append(&MenuItem::with_id(
+            "quit-keep",
+            "結束程式（退出）",
+            true,
+            None,
+        ))?;
+        menu.append(&MenuItem::with_id(
+            "quit-stop",
+            "結束程式（退出、關閉服務）",
+            true,
+            None,
+        ))?;
+    } else {
+        menu.append(&MenuItem::with_id("quit", "結束程式", true, None))?;
+    }
+    Ok(menu)
+}
+
+pub fn set_menu(tray: &TrayIcon, separate_quit_items: bool) -> Result<()> {
+    tray.set_menu(Some(Box::new(build_menu(separate_quit_items)?)));
+    Ok(())
+}
+
+/// The icon disappears when the returned value is dropped.
+pub fn create(commands: Sender<Command>, separate_quit_items: bool) -> Result<TrayIcon> {
+    let menu = build_menu(separate_quit_items)?;
 
     MenuEvent::set_event_handler(Some(Arc::new({
         let commands = commands.clone();
@@ -33,6 +60,8 @@ pub fn create(commands: Sender<Command>) -> Result<TrayIcon> {
                 "show" => Command::Show,
                 "pause" => Command::TogglePause,
                 "quit" => Command::Quit,
+                "quit-keep" => Command::QuitKeepService,
+                "quit-stop" => Command::QuitStopService,
                 _ => return,
             };
             _ = commands.try_send(command);
