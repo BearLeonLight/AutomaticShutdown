@@ -1,0 +1,24 @@
+[package]
+name = "autoshutdown-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "AutomaticShutdown"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+async-channel = "2"
+autoshutdown-core.workspace = true
+autoshutdown-platform.workspace = true
+gpui-kit = "1.2"
+jiff.workspace = true
+tray-icon = { version = "0.29", default-features = false }
+
+[build-dependencies]
+embed-resource = "3"
+
+[features]
+# Scripted UI testing of debug builds, see GPUI Kit's `driver` module.
+driver = ["gpui-kit/driver"]

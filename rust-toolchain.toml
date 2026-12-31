@@ -1,0 +1,6 @@
+# gpui 0.3 needs library features that Rust 1.99 does not have yet.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-pc-windows-msvc"]

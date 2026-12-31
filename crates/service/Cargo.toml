@@ -1,0 +1,13 @@
+[package]
+name = "autoshutdown-service"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+autoshutdown-core.workspace = true
+autoshutdown-platform.workspace = true
+jiff.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
