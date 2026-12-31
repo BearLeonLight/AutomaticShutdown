@@ -33,5 +33,10 @@ if [ "${1:-}" = --driver ]; then
 fi
 cargo xwin build --release --target "$target" -p autoshutdown-app -p autoshutdown-service
 mkdir -p dist
-cp "target/$target/release/"{AutomaticShutdown,autoshutdown-service}.exe dist/
+# Replace instead of overwrite: writing into the file of a running program
+# crashes it.
+for exe in AutomaticShutdown.exe autoshutdown-service.exe; do
+    cp "target/$target/release/$exe" "dist/$exe.new"
+    mv -f "dist/$exe.new" "dist/$exe"
+done
 ls -lh dist
