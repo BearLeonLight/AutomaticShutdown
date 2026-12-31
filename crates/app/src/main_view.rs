@@ -469,7 +469,8 @@ impl MainView {
                                 .label(if installed { "移除" } else { "安裝" })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let command = if installed { "uninstall" } else { "install" };
-                                    if let Err(e) = platform::run_service_tool_elevated(command) {
+                                    if let Err(e) = platform::run_service_command_elevated(command)
+                                    {
                                         this.model.update(cx, |m, _| {
                                             m.report_error(format!("系統服務操作失敗：{e:#}"))
                                         });

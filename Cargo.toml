@@ -4,12 +4,13 @@ members = ["crates/core", "crates/platform", "crates/app", "crates/service", "to
 default-members = ["crates/core", "crates/platform"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
 autoshutdown-core = { path = "crates/core" }
 autoshutdown-platform = { path = "crates/platform" }
+autoshutdown-service = { path = "crates/service" }
 anyhow = "1"
 jiff = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

@@ -21,14 +21,13 @@ use windows_service::{
     service_manager::{ServiceManager, ServiceManagerAccess},
 };
 
-const USAGE: &str = "usage: autoshutdown-service <install|uninstall|simulate [config-dir]>";
+const USAGE: &str = "usage: AutomaticShutdown service <install|uninstall|simulate [config-dir]>";
 const LOG_FILE: &str = "service.log";
 const LOG_LIMIT: u64 = 1024 * 1024;
 
 define_windows_service!(ffi_service_main, service_main);
 
-pub fn main() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+pub fn main(args: &[String]) -> Result<()> {
     match args.first().map(String::as_str) {
         // How the service manager starts the process.
         Some("run") => Ok(service_dispatcher::start(SERVICE_NAME, ffi_service_main)?),
@@ -176,7 +175,7 @@ fn install() -> Result<()> {
             start_type: ServiceStartType::AutoStart,
             error_control: ServiceErrorControl::Normal,
             executable_path: target,
-            launch_arguments: vec!["run".into()],
+            launch_arguments: vec!["service".into(), "run".into()],
             dependencies: vec![],
             account_name: None,
             account_password: None,

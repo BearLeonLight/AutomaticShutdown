@@ -45,6 +45,14 @@ fn parse_args() -> anyhow::Result<Args> {
 }
 
 fn main() -> anyhow::Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "service")
+    {
+        platform::attach_console();
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        return autoshutdown_service::main(&args);
+    }
     let args = parse_args()?;
     let Some(instance) = InstanceGuard::acquire()? else {
         return Ok(());

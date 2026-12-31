@@ -14,6 +14,7 @@ use windows::{
             TOKEN_QUERY,
         },
         System::{
+            Console::{ATTACH_PARENT_PROCESS, AttachConsole},
             RemoteDesktop::{
                 WTS_CURRENT_SERVER_HANDLE, WTS_SESSION_INFOW, WTSEnumerateSessionsW, WTSFreeMemory,
                 WTSQuerySessionInformationW, WTSUserName,
@@ -46,7 +47,7 @@ use windows_service::{
     service_manager::{ServiceManager, ServiceManagerAccess},
 };
 
-use crate::{Caller, SERVICE_EXE, SERVICE_NAME, ServiceState};
+use crate::{Caller, SERVICE_NAME, ServiceState};
 
 const APP_DIR: &str = "AutomaticShutdown";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -235,20 +236,24 @@ pub fn service_state() -> ServiceState {
     query().unwrap_or(ServiceState::NotInstalled)
 }
 
-/// Runs the service executable next to this one with administrator rights,
-/// after the UAC prompt.
-pub fn run_service_tool_elevated(command: &str) -> Result<()> {
-    let exe = std::env::current_exe()?.with_file_name(SERVICE_EXE);
-    if !exe.exists() {
-        bail!("{} not found", exe.display());
-    }
+/// Shows output in the console the program was started from, if any. A
+/// windowed program is not connected to it by default.
+pub fn attach_console() {
+    // SAFETY: plain call without pointers; failing means there is no console.
+    unsafe { _ = AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+/// Runs a `service` command of this program with administrator rights, after
+/// the UAC prompt.
+pub fn run_service_command_elevated(command: &str) -> Result<()> {
+    let exe = std::env::current_exe()?;
     // SAFETY: the strings outlive the call.
     let result = unsafe {
         ShellExecuteW(
             None,
             w!("runas"),
             &HSTRING::from(exe.as_path()),
-            &HSTRING::from(command),
+            &HSTRING::from(format!("service {command}")),
             PCWSTR::null(),
             SW_HIDE,
         )

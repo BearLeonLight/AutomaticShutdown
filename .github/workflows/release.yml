@@ -1,4 +1,5 @@
-# Pushing a tag such as v1.2.3 builds the program and publishes a release.
+# Pushing a tag such as v1.2.3 builds the program and publishes a release. Pushing
+# it again replaces the file of that release.
 # A manual run only builds; its files are attached to the run.
 name: Release
 
@@ -26,22 +27,12 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
             exit 1
           fi
-          echo "NAME=AutomaticShutdown-$version-windows-x64" >> "$GITHUB_ENV"
       - run: cargo test --locked
-      - run: cargo build --locked --release -p autoshutdown-app -p autoshutdown-service
-      - name: Package
-        run: |
-          mkdir -p dist/AutomaticShutdown
-          cp target/release/{AutomaticShutdown,autoshutdown-service}.exe README.md dist/AutomaticShutdown/
-          cd dist
-          7z a -tzip "$NAME.zip" AutomaticShutdown
-          sha256sum "$NAME.zip" > SHA256SUMS.txt
+      - run: cargo build --locked --release -p autoshutdown-app
       - uses: actions/upload-artifact@v7
         with:
           name: windows-x64
-          path: |
-            dist/*.zip
-            dist/SHA256SUMS.txt
+          path: target/release/AutomaticShutdown.exe
           if-no-files-found: error
 
   publish:
@@ -63,4 +54,9 @@ jobs:
           # The notes are the section of this version, without its heading.
           awk -v heading="## ${GITHUB_REF_NAME#v}" '$0 == heading {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md || { echo "::error::CHANGELOG.md has no section for $GITHUB_REF_NAME"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "自動關機助手 $GITHUB_REF_NAME" --notes-file notes.md
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/AutomaticShutdown.exe --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" dist/AutomaticShutdown.exe --verify-tag --title "自動關機助手 $GITHUB_REF_NAME" --notes-file notes.md
+          fi

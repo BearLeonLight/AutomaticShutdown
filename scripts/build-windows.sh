@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compiles the Windows executables from WSL.
+# Cross-compiles the Windows executable from WSL.
 #   build-windows.sh           release build into dist/
 #   build-windows.sh --driver  debug build with scripted UI testing, in target/
 # Needs cargo-xwin, plus clang-cl and llvm-rc from PATH or scripts/setup-toolchain.sh.
@@ -28,15 +28,13 @@ fi
 export GPUI_SHADERS_DIR=$shaders
 
 if [ "${1:-}" = --driver ]; then
-    exec cargo xwin build --target "$target" -p autoshutdown-app -p autoshutdown-service \
+    exec cargo xwin build --target "$target" -p autoshutdown-app \
         --features autoshutdown-app/driver
 fi
-cargo xwin build --release --target "$target" -p autoshutdown-app -p autoshutdown-service
+cargo xwin build --release --target "$target" -p autoshutdown-app
 mkdir -p dist
 # Replace instead of overwrite: writing into the file of a running program
 # crashes it.
-for exe in AutomaticShutdown.exe autoshutdown-service.exe; do
-    cp "target/$target/release/$exe" "dist/$exe.new"
-    mv -f "dist/$exe.new" "dist/$exe"
-done
+cp "target/$target/release/AutomaticShutdown.exe" dist/AutomaticShutdown.exe.new
+mv -f dist/AutomaticShutdown.exe.new dist/AutomaticShutdown.exe
 ls -lh dist

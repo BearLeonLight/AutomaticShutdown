@@ -13,6 +13,7 @@ mod unsupported;
 pub use unsupported::*;
 
 pub const SERVICE_NAME: &str = "AutomaticShutdown";
+/// Name of the installed copy of the program that runs as the service.
 pub const SERVICE_EXE: &str = "autoshutdown-service.exe";
 pub const CONFIG_FILE: &str = "config.json";
 

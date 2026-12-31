@@ -17,10 +17,9 @@
 
 ## 使用
 
-從 [Releases](https://github.com/BearLeonLight/AutomaticShutdown/releases) 下載 ZIP 並解壓縮。
+從 [Releases](https://github.com/BearLeonLight/AutomaticShutdown/releases) 下載 `AutomaticShutdown.exe`，放在固定的資料夾後直接執行，不需要解壓縮或安裝。
 程式沒有數位簽章，Windows SmartScreen 可能會顯示警告。建議先開啟「設定 → 測試模式」試用。
 
-將 `AutomaticShutdown.exe` 與 `autoshutdown-service.exe` 放在同一個資料夾，執行前者即可。
 關閉主視窗後仍在系統匣執行；要完全結束請在系統匣圖示按右鍵選「結束程式」。
 
 | 參數 | 說明 |
@@ -48,7 +47,7 @@
 | `crates/core` | 資料模型、排程計算、狀態機。不碰時鐘與系統，可完整測試 |
 | `crates/platform` | Windows API：關機、閒置偵測、自動啟動、服務狀態 |
 | `crates/app` | GPUI 介面與系統匣 |
-| `crates/service` | Windows 服務 |
+| `crates/service` | Windows 服務（併入主程式，以 `service` 參數啟動） |
 | `tools/shaders` | 交叉編譯時代替 `fxc.exe` 編譯 GPUI 著色器 |
 
 ## 建置（WSL / Ubuntu）
@@ -56,18 +55,18 @@
 ```bash
 cargo install cargo-xwin
 ./scripts/setup-toolchain.sh   # 將 clang-cl、llvm-rc 解壓到 .toolchain/，不需要 sudo
-./scripts/build-windows.sh     # 產生 dist/*.exe
+./scripts/build-windows.sh     # 產生 dist/AutomaticShutdown.exe
 cargo test                     # 核心測試，可在 Linux 執行
 ```
 
 在 Windows 上原生建置需要 Visual Studio Build Tools 與 Windows SDK：
-`cargo build --release -p autoshutdown-app -p autoshutdown-service`。
+`cargo build --release -p autoshutdown-app`。
 
-`autoshutdown-service.exe simulate [資料夾]` 會在主控台模擬服務兩分鐘，永遠不會真的關機。
+`AutomaticShutdown.exe service simulate [資料夾]` 會在主控台模擬服務兩分鐘，永遠不會真的關機。
 
 ## 發布新版本
 
 1. 修改 `Cargo.toml` 的 `version`，執行 `cargo check` 更新 `Cargo.lock`，並更新 `CHANGELOG.md`。
 2. 提交後推送同版本的標籤，例如 `git tag v0.2.0 && git push origin main v0.2.0`。
 
-GitHub Actions 會在 Windows 上編譯，並自動建立 Release 與 ZIP。
+GitHub Actions 會在 Windows 上編譯，並自動建立 Release，附上單一的 `AutomaticShutdown.exe`。

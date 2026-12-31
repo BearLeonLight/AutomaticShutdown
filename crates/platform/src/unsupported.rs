@@ -31,9 +31,10 @@ pub fn set_autostart(_: bool) -> Result<()> {
 pub fn service_state() -> ServiceState {
     ServiceState::NotInstalled
 }
-pub fn run_service_tool_elevated(_: &str) -> Result<()> {
+pub fn run_service_command_elevated(_: &str) -> Result<()> {
     bail!(MESSAGE)
 }
+pub fn attach_console() {}
 pub fn agent_running() -> bool {
     false
 }
