@@ -31,8 +31,8 @@ pub fn main(args: &[String]) -> Result<()> {
     match args.first().map(String::as_str) {
         // How the service manager starts the process.
         Some("run") => Ok(service_dispatcher::start(SERVICE_NAME, ffi_service_main)?),
-        Some("install") => install(),
-        Some("uninstall") => uninstall(),
+        Some("install") => logged(install()),
+        Some("uninstall") => logged(uninstall()),
         Some("simulate") => {
             let dir = match args.get(1) {
                 Some(dir) => PathBuf::from(dir),
@@ -42,6 +42,18 @@ pub fn main(args: &[String]) -> Result<()> {
         }
         _ => bail!(USAGE),
     }
+}
+
+/// Records why a command failed. The app starts it without a console, so the
+/// message would be lost otherwise.
+fn logged(result: Result<()>) -> Result<()> {
+    if let Err(e) = &result
+        && let Ok(dir) = platform::program_dir()
+        && fs::create_dir_all(&dir).is_ok()
+    {
+        append(&dir.join(LOG_FILE), &format!("{e:#}"));
+    }
+    result
 }
 
 fn service_main(_: Vec<OsString>) {
@@ -237,19 +249,18 @@ fn wait_until(done: impl Fn() -> Result<bool>) -> Result<()> {
 /// Written next to the executable. The shared data directory is writable by
 /// users, and a privileged process must not write to paths they control.
 fn log(message: &str) {
-    let line = format!(
-        "{} {message}",
-        platform::now().strftime("%Y-%m-%d %H:%M:%S")
-    );
-    println!("{line}");
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let path = exe.with_file_name(LOG_FILE);
-    if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT) {
-        _ = fs::rename(&path, path.with_extension("log.old"));
+    println!("{message}");
+    if let Ok(exe) = std::env::current_exe() {
+        append(&exe.with_file_name(LOG_FILE), message);
+    }
+}
+
+fn append(path: &Path, message: &str) {
+    let now = platform::now().strftime("%Y-%m-%d %H:%M:%S");
+    if fs::metadata(path).is_ok_and(|m| m.len() > LOG_LIMIT) {
+        _ = fs::rename(path, path.with_extension("log.old"));
     }
     if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
-        _ = writeln!(file, "{line}");
+        _ = writeln!(file, "{now} {message}");
     }
 }

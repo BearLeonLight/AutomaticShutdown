@@ -2,7 +2,8 @@ use autoshutdown_core::{Phase, Task, TaskId};
 use autoshutdown_platform::{self as platform, ServiceState};
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Selectable as _, Sizable as _, StyledExt as _, Theme, TitleBar,
+        ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, StyledExt as _, Theme,
+        TitleBar,
         alert::Alert,
         button::{Button, ButtonVariants as _},
         h_flex,
@@ -37,6 +38,7 @@ pub struct MainView {
     confirm_delete: Option<TaskId>,
     autostart: bool,
     service: ServiceState,
+    service_busy: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -92,6 +94,7 @@ impl MainView {
             confirm_delete: None,
             autostart: false,
             service: ServiceState::NotInstalled,
+            service_busy: false,
             _subscriptions: subscriptions,
         }
     }
@@ -99,6 +102,31 @@ impl MainView {
     fn refresh_system_state(&mut self) {
         self.autostart = platform::autostart_enabled();
         self.service = platform::service_state();
+    }
+
+    fn change_service(&mut self, command: &'static str, cx: &mut Context<Self>) {
+        self.service_busy = true;
+        cx.notify();
+        let (done, result) = async_channel::bounded(1);
+        // A thread of its own, because this blocks until the user has answered
+        // the UAC prompt and the command has finished.
+        std::thread::spawn(move || {
+            _ = done.send_blocking(platform::run_service_command_elevated(command));
+        });
+        cx.spawn(async move |this, cx| {
+            let result = result.recv().await;
+            _ = this.update(cx, |this, cx| {
+                this.service_busy = false;
+                this.refresh_system_state();
+                if let Ok(Err(e)) = result {
+                    this.model.update(cx, |m, _| {
+                        m.report_error(format!("系統服務操作失敗：{e:#}"))
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn edit(&mut self, task: &Task, is_new: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -467,15 +495,11 @@ impl MainView {
                             Button::new("service")
                                 .outline()
                                 .label(if installed { "移除" } else { "安裝" })
+                                .loading(self.service_busy)
+                                .disabled(self.service_busy)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let command = if installed { "uninstall" } else { "install" };
-                                    if let Err(e) = platform::run_service_command_elevated(command)
-                                    {
-                                        this.model.update(cx, |m, _| {
-                                            m.report_error(format!("系統服務操作失敗：{e:#}"))
-                                        });
-                                    }
-                                    cx.notify();
+                                    this.change_service(command, cx);
                                 })),
                         )
                         .into_any_element(),

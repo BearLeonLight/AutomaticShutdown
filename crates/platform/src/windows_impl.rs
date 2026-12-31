@@ -14,6 +14,9 @@ use windows::{
             TOKEN_QUERY,
         },
         System::{
+            Com::{
+                COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+            },
             Console::{ATTACH_PARENT_PROCESS, AttachConsole},
             RemoteDesktop::{
                 WTS_CURRENT_SERVER_HANDLE, WTS_SESSION_INFOW, WTSEnumerateSessionsW, WTSFreeMemory,
@@ -26,16 +29,16 @@ use windows::{
             },
             SystemInformation::GetTickCount,
             Threading::{
-                CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, GetCurrentProcess, INFINITE,
-                OpenEventW, OpenMutexW, OpenProcessToken, SYNCHRONIZATION_SYNCHRONIZE, SetEvent,
-                WaitForSingleObject,
+                CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, GetCurrentProcess,
+                GetExitCodeProcess, INFINITE, OpenEventW, OpenMutexW, OpenProcessToken,
+                SYNCHRONIZATION_SYNCHRONIZE, SetEvent, WaitForSingleObject,
             },
         },
         UI::{
             Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
             Shell::{
-                FOLDERID_ProgramData, FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
-                ShellExecuteW,
+                FOLDERID_ProgramData, FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SEE_MASK_NOASYNC,
+                SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
             },
             WindowsAndMessaging::SW_HIDE,
         },
@@ -243,27 +246,45 @@ pub fn attach_console() {
     unsafe { _ = AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 
-/// Runs a `service` command of this program with administrator rights, after
-/// the UAC prompt.
+/// Runs a `service` command of this program with administrator rights and
+/// waits for it to finish.
+///
+/// Must not be called on the UI thread: while the UAC prompt is open, Windows
+/// dispatches window messages on the calling thread. The UI framework would
+/// receive them in the middle of handling the click and abort the process.
 pub fn run_service_command_elevated(command: &str) -> Result<()> {
-    let exe = std::env::current_exe()?;
-    // SAFETY: the strings outlive the call.
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("runas"),
-            &HSTRING::from(exe.as_path()),
-            &HSTRING::from(format!("service {command}")),
-            PCWSTR::null(),
-            SW_HIDE,
-        )
+    let exe = HSTRING::from(std::env::current_exe()?.as_path());
+    let parameters = HSTRING::from(format!("service {command}"));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        // The thread may end right after the call, and the exit code is needed.
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: PCWSTR(parameters.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
     };
-    // Documented contract: values up to 32 are errors.
-    if result.0 as isize <= 32 {
-        bail!(
-            "elevation was refused or failed (code {})",
-            result.0 as isize
-        );
+    // SAFETY: `info` and the strings it points to outlive the calls, COM is
+    // released only if it was initialised, and the process handle is closed by
+    // its guard.
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let started = ShellExecuteExW(&mut info);
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        started.context("could not start with administrator rights")?;
+        let process = OwnedHandle(info.hProcess);
+        WaitForSingleObject(process.0, INFINITE);
+        let mut code = 0;
+        GetExitCodeProcess(process.0, &mut code)?;
+        if code != 0 {
+            bail!(
+                "exit code {code}, see service.log in {}",
+                program_dir()?.display()
+            );
+        }
     }
     Ok(())
 }
