@@ -675,6 +675,14 @@ impl MainView {
                         .into_any_element(),
                 )),
             )
+            .child(hint(
+                format!(
+                    "版本 {}（{}）",
+                    env!("CARGO_PKG_VERSION"),
+                    env!("BUILD_COMMIT")
+                ),
+                cx,
+            ))
     }
 }
 
